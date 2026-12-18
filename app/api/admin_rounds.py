@@ -8,10 +8,11 @@ from app.admin import rounds as service
 from app.admin.errors import http_errors
 from app.admin.schemas import RoundOut, RoundUpdate
 from app.auth.dependencies import get_current_admin
-from app.config import Settings, get_settings
+from app.config import Settings
 from app.db.models import Round
 from app.db.repository import DomainsRepository, QuestionsRepository, RoundsRepository
 from app.dependencies import (
+    get_runtime_settings,
     get_domains_repository,
     get_questions_repository,
     get_rounds_repository,
@@ -28,7 +29,7 @@ RoundNumber = Annotated[int, Path(ge=1, le=99, description="Round number")]
 
 @router.get("/rounds", response_model=list[RoundOut], summary="List rounds")
 async def list_rounds_endpoint(
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
 ) -> list[Round]:
     """Return every round of the current cycle with its status."""
@@ -43,7 +44,7 @@ async def list_rounds_endpoint(
 )
 async def create_round_endpoint(
     id: RoundNumber,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
 ) -> Round:
     """Create a draft round in the current cycle.
@@ -59,7 +60,7 @@ async def create_round_endpoint(
 @router.get("/round/{id}", response_model=RoundOut, summary="Get a round")
 async def get_round_endpoint(
     id: RoundNumber,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
 ) -> Round:
     """Return one round of the current cycle, or 404 ``round_not_found``."""
@@ -71,7 +72,7 @@ async def get_round_endpoint(
 async def update_round_endpoint(
     id: RoundNumber,
     payload: RoundUpdate,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
 ) -> Round:
     """Move a round through draft -> active -> closed, or reopen a closed round.
@@ -92,7 +93,7 @@ async def update_round_endpoint(
 )
 async def delete_round_endpoint(
     id: RoundNumber,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     questions: QuestionsRepository = Depends(get_questions_repository),
     domains: DomainsRepository = Depends(get_domains_repository),

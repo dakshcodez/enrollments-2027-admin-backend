@@ -3,6 +3,8 @@ from typing import Annotated
 
 from fastapi import Depends
 
+from app.admin.flags import with_app_flags
+from app.config import Settings, get_settings
 from app.db import Database
 from app.db.repository import (
     AdminsRepository,
@@ -37,6 +39,14 @@ def get_config_repository(
     Provides a ConfigRepository bound to the shared Database instance
     """
     return ConfigRepository(db)
+
+
+def get_runtime_settings(
+    settings: Annotated[Settings, Depends(get_settings)],
+    config: Annotated[ConfigRepository, Depends(get_config_repository)],
+) -> Settings:
+    """Read flags once per request so updates apply to every worker."""
+    return with_app_flags(settings, config.get_app_flags())
 
 
 def get_users_repository(

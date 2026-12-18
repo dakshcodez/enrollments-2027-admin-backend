@@ -8,10 +8,11 @@ from app.admin import questions as service
 from app.admin.errors import http_errors
 from app.admin.schemas import AdminQuestionOut, QuestionCreate, QuestionUpdate
 from app.auth.dependencies import get_current_admin
-from app.config import Settings, get_settings
+from app.config import Settings
 from app.db.models import Question
 from app.db.repository import DomainsRepository, QuestionsRepository, RoundsRepository
 from app.dependencies import (
+    get_runtime_settings,
     get_domains_repository,
     get_questions_repository,
     get_rounds_repository,
@@ -35,7 +36,7 @@ SubdomainQuery = Annotated[str, Query(min_length=1)]
 async def list_questions_endpoint(
     round_number: Annotated[int | None, Query(alias="round", ge=1, le=99)] = None,
     subdomain: Annotated[str | None, Query(min_length=1)] = None,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     questions: QuestionsRepository = Depends(get_questions_repository),
     domains: DomainsRepository = Depends(get_domains_repository),
@@ -57,7 +58,7 @@ async def list_questions_endpoint(
 )
 async def create_question_endpoint(
     payload: QuestionCreate,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     questions: QuestionsRepository = Depends(get_questions_repository),
     domains: DomainsRepository = Depends(get_domains_repository),
@@ -82,7 +83,7 @@ async def get_question_endpoint(
     id: str,
     round_number: RoundQuery,
     subdomain: SubdomainQuery,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     questions: QuestionsRepository = Depends(get_questions_repository),
 ) -> Question:
     """Return one question with its answer key, or 404 ``question_not_found``."""
@@ -100,7 +101,7 @@ async def update_question_endpoint(
     round_number: RoundQuery,
     subdomain: SubdomainQuery,
     payload: QuestionUpdate,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     questions: QuestionsRepository = Depends(get_questions_repository),
 ) -> Question:
     """Replace a question's content. Omitted optional fields are reset.
@@ -125,7 +126,7 @@ async def delete_question_endpoint(
     id: str,
     round_number: RoundQuery,
     subdomain: SubdomainQuery,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     questions: QuestionsRepository = Depends(get_questions_repository),
 ) -> None:

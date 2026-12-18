@@ -73,8 +73,10 @@ def create_application(
         last_modified_at=now,
     )
     try:
-        saved = applications.create_application(application)
+        saved = applications.create_application(application, require_user=True)
     except ConditionFailedError as exc:
+        if not applications.has_applications_for_user(user.id):
+            raise ApplicationConflict("profile_changed") from exc
         raise ApplicationConflict("application_already_exists") from exc
     except ValueError as exc:
         # The repository also checks legacy applications with arbitrary IDs.

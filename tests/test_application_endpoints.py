@@ -11,10 +11,10 @@ from app.auth.dependencies import get_current_user
 from app.config import Settings, get_settings
 from app.db import ConditionFailedError, DatabaseError
 from app.db.models import Application, ApplicationStatus, Domain, Question, QuestionType, Response, ResultStatus, Round, RoundAttempt, RoundResult, RoundStatus, Subdomain, User
-from app.db.repository import ApplicationsRepository, AttemptsRepository, DomainsRepository, QuestionsRepository, ResponsesRepository, ResultsRepository, RoundsRepository
+from app.db.repository import ApplicationsRepository, AttemptsRepository, DomainsRepository, QuestionsRepository, ResponsesRepository, ResultsRepository, RoundsRepository, UsersRepository
 from app.dependencies import get_database
 from app.main import create_app
-from test_round_endpoints import InMemoryTestDatabase
+from test_repositories import MemoryDatabase
 
 
 NOW = datetime.now(timezone.utc)
@@ -35,7 +35,7 @@ def _matches_write_condition(item, condition):
     raise NotImplementedError(expression["operator"])
 
 
-class ApplicationTestDatabase(InMemoryTestDatabase):
+class ApplicationTestDatabase(MemoryDatabase):
     """Add actual condition evaluation for the withdrawal/attempt race tests."""
 
     def update_item(self, pk, sk, updates, must_exist=True, condition=None):
@@ -65,6 +65,7 @@ class ApplicationEndpointsTests(unittest.TestCase):
         self.app.dependency_overrides[get_current_user] = lambda: self.user
         self.client = TestClient(self.app)
         self.apps = ApplicationsRepository(self.db)
+        UsersRepository(self.db).create_user(self.user)
         domains = DomainsRepository(self.db)
         domains.create_domain(Domain(code="TECH", name="Tech", created_at=NOW, last_modified_at=NOW))
         domains.create_subdomain(Subdomain(domain_code="TECH", code="WEB", name="Web",
@@ -82,7 +83,16 @@ class ApplicationEndpointsTests(unittest.TestCase):
         saved = self.apps.get_application("u1", 2027, response.json()["id"])
         self.assertEqual(saved.user_id, "u1")
         self.assertEqual(response.json()["status"], "in_progress")
+        self.assertTrue(self.db.items[("USER#u1", "PROFILE")]["application_revision"])
         self.assertEqual(self.client.post("/application", json={"domain": "TECH", "subdomain": "WEB"}).status_code, 409)
+
+    def test_profile_deleted_during_submission(self):
+        self.db.delete_item("USER#u1", "PROFILE")
+        response = self.client.post("/application", json={"domain": "TECH", "subdomain": "WEB"})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"], "profile_changed")
+        self.assertFalse(self.apps.has_applications_for_user("u1"))
+        self.assertIsNone(self.db.get_item("USER#u1", "PROFILE"))
 
     def test_selection_flags_and_catalog(self):
         payload = {"domain": "TECH", "subdomain": "WEB"}

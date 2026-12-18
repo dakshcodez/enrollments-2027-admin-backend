@@ -4,48 +4,30 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
+from app.api.admin_applications import router as admin_applications_router
+from app.api.admin_domains import router as admin_domains_router
+from app.api.admin_flags import router as admin_flags_router
 from app.api.admin_questions import router as admin_questions_router
+from app.api.admin_responses import router as admin_responses_router
 from app.api.admin_results import router as admin_results_router
 from app.api.admin_rounds import router as admin_rounds_router
-from app.api.admin_domains import router as admin_domains_router
-from app.api.auth import router as auth_router
+from app.api.admin_users import router as admin_users_router
 from app.api.applications import router as applications_router
+from app.api.auth import router as auth_router
 from app.api.config import router as config_router
 from app.api.health import router as health_router
 from app.api.rounds import router as rounds_router
 from app.auth.firebase import init_firebase
 from app.config import get_settings
-from app.db import Database
-from app.db.repository import ConfigRepository
-
-
-def _load_app_flags_from_db() -> None:
-    """Populate the ``Settings`` singleton from the ``APP_FLAGS`` DynamoDB row.
-
-    The row is assumed to always exist in production. Any failure (missing
-    table, unavailable DB, etc.) is swallowed so the application keeps running
-    on the ``.env`` defaults defined on ``Settings``.
-    """
-    try:
-        flags = ConfigRepository(Database()).get_app_flags()
-    except Exception:
-        return
-    if flags is None:
-        return
-    settings = get_settings()
-    settings.current_cycle = flags.current_cycle
-    settings.published_rounds = flags.published_rounds
-    settings.quiz_grace_seconds = flags.quiz_grace_seconds
-    settings.enrollment_open = flags.enrollment_open
-    settings.domain_selection_enabled = flags.domain_selection_enabled
+from app.db import DatabaseError
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Initialize Firebase Admin SDK on startup."""
     init_firebase()
-    _load_app_flags_from_db()
     yield
 
 
@@ -69,7 +51,15 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.exception_handler(DatabaseError)
+    async def database_unavailable(_request, _exc):
+        return JSONResponse(status_code=503, content={"detail": "database_unavailable"})
+
     app.include_router(auth_router)
+    app.include_router(admin_flags_router)
+    app.include_router(admin_users_router)
+    app.include_router(admin_responses_router)
+    app.include_router(admin_applications_router)
     app.include_router(admin_rounds_router)
     app.include_router(admin_domains_router)
     app.include_router(admin_questions_router)

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.config import Settings, get_settings
-from app.dependencies import get_domains_repository, get_rounds_repository
+from app.config import Settings
+from app.dependencies import get_domains_repository, get_rounds_repository, get_runtime_settings
 from app.db import DatabaseError
 from app.db.repository import DomainsRepository, RoundsRepository
 from datetime import datetime
@@ -54,7 +54,7 @@ router = APIRouter(tags=["config"])
 
 @router.get("/config", response_model=ConfigResponse, summary="Get public portal configuration")
 async def get_config(
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     domains_repository: DomainsRepository = Depends(get_domains_repository),
     rounds_repository: RoundsRepository = Depends(get_rounds_repository),
 ) -> ConfigResponse:

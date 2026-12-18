@@ -64,6 +64,48 @@ class MemoryDatabase:
     def __init__(self):
         self.items = {}
 
+    def batch_get(self, keys):
+        return [self.get_item(*key) for key in dict.fromkeys(keys) if key in self.items]
+
+    def transact_write(self, actions):
+        """Evaluate the subset of DynamoDB expressions used by our transactions."""
+        pending = self.items.copy()
+        for action in self.to_dynamo(actions):
+            [(operation, params)] = action.items()
+            fields = params.get("Key") or params["Item"]
+            key = (fields["PK"], fields["SK"])
+            current = self.items.get(key, {})
+            names = params.get("ExpressionAttributeNames", {})
+            values = params.get("ExpressionAttributeValues", {})
+
+            def holds(term):
+                if term.startswith("attribute_not_exists("):
+                    return term.removeprefix("attribute_not_exists(")[:-1] not in current
+                if term.startswith("attribute_exists("):
+                    return term.removeprefix("attribute_exists(")[:-1] in current
+                field, token = term.split(" = ")
+                return current.get(names.get(field, field)) == values[token]
+
+            condition = params.get("ConditionExpression")
+            if condition and not any(
+                all(holds(term) for term in part.split(" AND "))
+                for part in condition.split(" OR ")
+            ):
+                raise ConditionFailedError("Transaction conflict")
+            if operation == "Put":
+                pending[key] = fields
+            elif operation == "Delete":
+                pending.pop(key, None)
+            elif operation == "Update":
+                updated = current.copy()
+                for change in params["UpdateExpression"].removeprefix("SET ").split(", "):
+                    field, token = change.split(" = ")
+                    updated[names.get(field, field)] = values[token]
+                pending[key] = updated
+            elif operation != "ConditionCheck":
+                raise NotImplementedError(operation)
+        self.items = pending
+
     def put_item(self, item, overwrite=True, condition=None):
         key = (item[self.PK], item[self.SK])
         if (not overwrite and key in self.items) or (

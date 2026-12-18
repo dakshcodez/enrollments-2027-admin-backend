@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from hashlib import sha256
 from typing import Any
+
+from boto3.dynamodb.conditions import Attr
 
 from ..db import Database
 from ..models import User
@@ -98,7 +101,32 @@ class UsersRepository:
             last_modified_at=item["last_modified_at"],
         )
 
-    def create_user(self, user: User) -> User:
+    def _identity_writes(
+        self, user: User, *, release: bool = False, keep: User | None = None
+    ) -> list[dict]:
+        """Reserve unique identities or release reservations owned by this profile.
+
+        Unreserved preloaded profiles are supported. Keys are digests to keep
+        email and registration numbers out of table keys and request traces.
+        """
+        writes = []
+        for field in ("reg_no", "email"):
+            value = getattr(user, field).casefold()
+            if keep is not None and getattr(keep, field).casefold() == value:
+                continue
+            digest = sha256(value.encode()).hexdigest()
+            key = {self.db.PK: f"UNIQUE#USER#{field}#{digest}", self.db.SK: "OWNER"}
+            condition = {
+                "ConditionExpression": "attribute_not_exists(PK) OR user_id = :id",
+                "ExpressionAttributeValues": {":id": user.id},
+            }
+            if release:
+                writes.append({"Delete": {"Key": key, **condition}})
+            else:
+                writes.append({"Put": {"Item": {**key, "user_id": user.id}, **condition}})
+        return writes
+
+    def create_user(self, user: User, *, reserve_identity: bool = False) -> User:
         """Persist a new user profile without overwriting an existing user.
 
         The caller is responsible for assigning ``user.id`` prior to calling
@@ -118,8 +146,35 @@ class UsersRepository:
         user.created_at = now
         user.last_modified_at = now
 
-        self.db.put_item(self._to_item(user), overwrite=False)
+        item = self._to_item(user)
+        if reserve_identity:
+            self.db.transact_write([
+                {"Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}},
+                *self._identity_writes(user),
+            ])
+        else:
+            self.db.put_item(item, overwrite=False)
         return user
+
+    def get_users(self) -> list[User]:
+        """Return profiles only, skipping other items in each user partition."""
+        items = self.db.scan(
+            Attr(self.db.PK).begins_with(self.PK_PREFIX) & Attr(self.db.SK).eq(self.PROFILE_SK)
+        )
+        return [self._from_item(item) for item in items]
+
+    def get_users_by_ids(self, user_ids: set[str]) -> dict[str, User]:
+        """Load profiles for a set of applications in batches."""
+        items = self.db.batch_get((self._pk(uid), self.PROFILE_SK) for uid in user_ids)
+        users = (self._from_item(item) for item in items)
+        return {user.id: user for user in users}
+
+    def get_user_with_revision(self, user_id: str) -> tuple[User | None, str | None]:
+        """Read the profile version and application revision together."""
+        item = self.db.get_item(self._pk(user_id), self.PROFILE_SK)
+        if item is None:
+            return None, None
+        return self._from_item(item), item.get("application_revision")
 
     def get_user(self, user_id: str) -> User | None:
         """Retrieve a user profile by user ID (Access Pattern UAP1).
@@ -134,8 +189,51 @@ class UsersRepository:
             DatabaseError: If the DynamoDB ``GetItem`` operation fails.
             ValueError: If the stored item has an invalid format.
         """
-        item = self.db.get_item(self._pk(user_id), self.PROFILE_SK)
-        return self._from_item(item) if item is not None else None
+        return self.get_user_with_revision(user_id)[0]
+
+    def update_profile(self, current: User, updated: User) -> None:
+        """Apply an admin edit without replacing authentication or application fields."""
+        update = {
+            "Key": {self.db.PK: self._pk(current.id), self.db.SK: self.PROFILE_SK},
+            "ConditionExpression": "last_modified_at = :version",
+            "UpdateExpression": (
+                "SET #name = :name, reg_no = :reg_no, email = :email, "
+                "mobile_no = :mobile_no, last_modified_at = :modified"
+            ),
+            "ExpressionAttributeNames": {"#name": "name"},
+            "ExpressionAttributeValues": {
+                ":version": current.last_modified_at,
+                ":name": updated.name,
+                ":reg_no": updated.reg_no,
+                ":email": str(updated.email),
+                ":mobile_no": updated.mobile_no,
+                ":modified": updated.last_modified_at,
+            },
+        }
+        self.db.transact_write([
+            {"Update": update},
+            *self._identity_writes(current, release=True, keep=updated),
+            *self._identity_writes(updated, keep=current),
+        ])
+
+    def delete_profile(self, user: User, revision: str | None) -> None:
+        """Delete only if neither the profile nor its applications have changed."""
+        condition = "last_modified_at = :version AND "
+        values: dict[str, Any] = {":version": user.last_modified_at}
+        if revision is None:
+            condition += "attribute_not_exists(application_revision)"
+        else:
+            condition += "application_revision = :revision"
+            values[":revision"] = revision
+        delete = {
+            "Key": {self.db.PK: self._pk(user.id), self.db.SK: self.PROFILE_SK},
+            "ConditionExpression": condition,
+            "ExpressionAttributeValues": values,
+        }
+        self.db.transact_write([
+            {"Delete": delete},
+            *self._identity_writes(user, release=True),
+        ])
 
     def get_user_by_firebase_uid(self, firebase_uid: str) -> User | None:
         """Retrieve a user profile by its Firebase authentication UID via ``GSI5``.

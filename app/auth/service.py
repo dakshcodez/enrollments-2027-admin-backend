@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-from app.auth.dependencies import FirebaseClaims
+from app.auth.dependencies import FirebaseClaims, resolve_admin
 from app.auth.schemas import (
     AdminOut,
     GoogleProfile,
     LoginResponse,
 )
-from app.db.models import Admin
 from app.db.repository import AdminsRepository
-
-from fastapi import HTTPException, status
 
 
 def login_admin(claims: FirebaseClaims, admins: AdminsRepository) -> LoginResponse:
@@ -26,7 +23,7 @@ def login_admin(claims: FirebaseClaims, admins: AdminsRepository) -> LoginRespon
         LoginResponse: ``registered`` with the admin profile when preloaded,
         otherwise ``not_listed`` with the Google profile prefilled.
     """
-    admin = admins.get_admin(claims.uid)
+    admin = resolve_admin(claims.uid, admins)
     if admin is None:
         return LoginResponse(
             status="not_listed",

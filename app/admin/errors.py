@@ -5,6 +5,8 @@ from contextlib import contextmanager
 
 from fastapi import HTTPException, status
 
+from app.db import ConditionFailedError, DatabaseError
+
 
 class AdminResourceNotFound(Exception):
     """Raised when a requested record does not exist."""
@@ -29,3 +31,7 @@ def http_errors() -> Iterator[None]:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except AdminInvalidInput as exc:
         raise HTTPException(422, detail=str(exc)) from exc
+    except ConditionFailedError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="concurrent_change") from exc
+    except DatabaseError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="database_unavailable") from exc

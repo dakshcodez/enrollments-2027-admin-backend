@@ -6,12 +6,11 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from boto3.dynamodb.conditions import AttributeBase, ConditionBase
 from fastapi.testclient import TestClient
 
 from app.auth.dependencies import FirebaseClaims, get_token_claims
 from app.config import Settings, get_settings
-from app.db import ConditionFailedError, Database
+from app.db import Database
 from app.db.models import (
     Application,
     ApplicationStatus,
@@ -34,103 +33,18 @@ from app.db.repository import (
 )
 from app.dependencies import get_database
 from app.main import create_app
+from test_repositories import MemoryDatabase
 
 
 NOW = datetime(2027, 1, 1, tzinfo=timezone.utc)
 
 
-def _matches_condition(item: dict, condition: ConditionBase) -> bool:
-    expr = condition.get_expression()
-    op = expr["operator"]
-    values = expr["values"]
-    if op == "=":
-        lhs, rhs = values
-        if isinstance(lhs, AttributeBase):
-            return item.get(lhs.name) == rhs
-    if op == "AND":
-        return all(_matches_condition(item, child) for child in values)
-    raise NotImplementedError(f"Unsupported condition operator: {op!r}")
+class RoundFixture:
+    def create_database(self):
+        return MemoryDatabase()
 
-
-class InMemoryTestDatabase:
-    PK = "PK"
-    SK = "SK"
-    to_dynamo = staticmethod(Database.to_dynamo)
-    from_dynamo = staticmethod(Database.from_dynamo)
-
-    def __init__(self) -> None:
-        self.items: dict[tuple[str, str], dict] = {}
-
-    def put_item(self, item: dict, overwrite: bool = True, condition=None) -> None:
-        key = (item[self.PK], item[self.SK])
-        if (not overwrite and key in self.items) or (
-            condition is not None and key not in self.items
-        ):
-            raise ConditionFailedError("Condition check failed")
-        self.items[key] = self.to_dynamo(item)
-
-    def get_item(self, pk: str, sk: str) -> dict | None:
-        item = self.items.get((pk, sk))
-        return self.from_dynamo(item) if item is not None else None
-
-    def update_item(self, pk: str, sk: str, updates: dict, must_exist: bool = True, condition=None) -> dict:
-        key = (pk, sk)
-        if must_exist and key not in self.items:
-            raise ConditionFailedError("Condition check failed")
-        current = dict(self.items.get(key, {self.PK: pk, self.SK: sk}))
-        for field, value in updates.items():
-            current[field] = self.to_dynamo(value)
-        self.items[key] = current
-        return self.from_dynamo(current)
-
-    def query(
-        self,
-        pk: str,
-        sk_eq: str | None = None,
-        sk_begins_with: str | None = None,
-        sk_between: tuple[str, str] | None = None,
-        filter_condition=None,
-        limit: int | None = None,
-        scan_forward: bool = True,
-        consistent_read: bool = False,
-        index_name: str | None = None,
-        pk_name: str | None = None,
-        sk_name: str | None = None,
-    ) -> list[dict]:
-        if index_name is not None and consistent_read:
-            raise ValueError("Strongly consistent reads are not supported on GSIs")
-        pk_attr = pk_name or (f"{index_name}PK" if index_name else self.PK)
-        sk_attr = sk_name or (f"{index_name}SK" if index_name else self.SK)
-
-        matched = []
-        for item in self.items.values():
-            if item.get(pk_attr) != pk:
-                continue
-            sk_val = item.get(sk_attr)
-            if sk_eq is not None and sk_val != sk_eq:
-                continue
-            if sk_begins_with is not None and not (
-                isinstance(sk_val, str) and sk_val.startswith(sk_begins_with)
-            ):
-                continue
-            if sk_between is not None and not (
-                isinstance(sk_val, str) and sk_between[0] <= sk_val <= sk_between[1]
-            ):
-                continue
-            matched.append(item)
-
-        matched.sort(key=lambda item: item.get(sk_attr, ""), reverse=not scan_forward)
-        decoded = self.from_dynamo(matched)
-        if filter_condition is not None:
-            decoded = [item for item in decoded if _matches_condition(item, filter_condition)]
-        if limit is not None:
-            decoded = decoded[:limit]
-        return decoded
-
-
-class RoundEndpointsTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.db = InMemoryTestDatabase()
+    def setUp(self):
+        self.db = self.create_database()
         self.settings = Settings(
             current_cycle=2027,
             published_rounds="",
@@ -308,6 +222,18 @@ class RoundEndpointsTests(unittest.TestCase):
                 last_modified_at=NOW,
             )
         )
+
+
+class RoundEndpointsTests(RoundFixture, unittest.TestCase):
+    def test_public_status_respects_the_active_cycle(self):
+        del self.app.dependency_overrides[get_token_claims]
+        active = self.client.get("/rounds/1/status")
+        self.assertEqual(active.status_code, 200, active.text)
+        self.assertEqual(active.json(), {"status": "active"})
+        self.assertEqual(self.client.get("/rounds/2/status").json(), {"status": "draft"})
+        self.assertEqual(self.client.get("/rounds/0/status").status_code, 422)
+        self.settings.current_cycle = 2028
+        self.assertEqual(self.client.get("/rounds/1/status").status_code, 404)
 
     def test_auth_and_onboarding_guards(self) -> None:
         self.active_claims = FirebaseClaims(

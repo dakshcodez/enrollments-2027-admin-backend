@@ -3,8 +3,10 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 
+from boto3.dynamodb.conditions import Attr
+
 from ..db import Database
-from ..models import Response
+from ..models import Response, RoundAttempt, RoundStatus
 from .applications_repository import ApplicationsRepository
 
 
@@ -52,16 +54,64 @@ class ResponsesRepository:
         return self._from_item(item, cycle, round_number, application_id)
 
     def get_responses_from_application(
-        self, cycle: int, round_number: int, application_id: str
+        self, cycle: int, round_number: int, application_id: str, *, consistent_read: bool = False
     ) -> list[Response]:
         """Retrieve all responses of an application for a round (AAP6)."""
         items = self.db.query(
             self._pk(cycle, round_number, application_id),
             sk_begins_with="RESPONSE#",
+            consistent_read=consistent_read,
         )
         return [
             self._from_item(item, cycle, round_number, application_id) for item in items
         ]
+
+    def get_round_responses(self, cycle: int, round_number: int) -> list[Response]:
+        """Read legacy and current answers without a separate query per applicant."""
+        prefix = self._pk(cycle, round_number, "")
+        rows = self.db.scan(
+            filter_condition=Attr(self.db.PK).begins_with(prefix)
+            & Attr(self.db.SK).begins_with("RESPONSE#")
+        )
+        return [
+            self._from_item(row, cycle, round_number, row[self.db.PK].removeprefix(prefix))
+            for row in rows
+        ]
+
+    def reset_quiz(
+        self, attempt: RoundAttempt, question_ids: set[str], published_rounds: str
+    ) -> None:
+        """Remove only the observed attempt and its answers, rechecking eligibility."""
+        cycle, app_id = attempt.cycle, attempt.application_id
+        pk = self._pk(cycle, 1, app_id)
+        self.db.transact_write([
+            {"ConditionCheck": {
+                "Key": {"PK": f"CYCLE#{cycle}", "SK": "ROUND#01"},
+                "ConditionExpression": "#status = :active",
+                "ExpressionAttributeNames": {"#status": "status"},
+                "ExpressionAttributeValues": {":active": RoundStatus.ACTIVE.value},
+            }},
+            {"ConditionCheck": {
+                "Key": {"PK": f"CYCLE#{cycle}#ROUND#01", "SK": f"RESULT#{app_id}"},
+                "ConditionExpression": "attribute_not_exists(PK)",
+            }},
+            {"ConditionCheck": {
+                "Key": {"PK": "APP_FLAGS", "SK": "SELF"},
+                "ConditionExpression": (
+                    "attribute_not_exists(PK) OR current_cycle = :cycle AND published_rounds = :published"
+                ),
+                "ExpressionAttributeValues": {":cycle": cycle, ":published": published_rounds},
+            }},
+            {"Delete": {
+                "Key": {"PK": pk, "SK": "ATTEMPT"},
+                "ConditionExpression": "started_at = :started",
+                "ExpressionAttributeValues": {":started": attempt.started_at},
+            }},
+            *[
+                {"Delete": {"Key": {"PK": pk, "SK": self._sk(question_id)}}}
+                for question_id in sorted(question_ids)
+            ],
+        ])
 
     def _round_numbers(self, cycle: int) -> list[int]:
         """Round numbers of a cycle (PK: CYCLE#<cycle>, SK: ROUND#<nn>)."""
@@ -116,11 +166,25 @@ class ResponsesRepository:
             "last_modified_at": response.last_modified_at,
         }
 
-    def create_response(self, response: Response) -> Response:
+    def create_response(
+        self, response: Response, *, attempt_started_at: datetime | None = None
+    ) -> Response:
         """Persist a new response without overwriting an existing answer."""
         now = datetime.now(timezone.utc)
         stored = response.model_copy(update={"created_at": now, "last_modified_at": now})
-        self.db.put_item(self._to_item(stored), overwrite=False)
+        item = self._to_item(stored)
+        if attempt_started_at is None:
+            self.db.put_item(item, overwrite=False)
+        else:
+            # A response validated just before a reset must not recreate a stale answer.
+            self.db.transact_write([
+                {"ConditionCheck": {
+                    "Key": {"PK": item[self.db.PK], "SK": "ATTEMPT"},
+                    "ConditionExpression": "started_at = :started",
+                    "ExpressionAttributeValues": {":started": attempt_started_at},
+                }},
+                {"Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}},
+            ])
         return stored
 
     def update_response(

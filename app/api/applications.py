@@ -8,7 +8,7 @@ from app.applications.service import (
     create_application, get_dashboard, withdraw_application,
 )
 from app.auth.dependencies import get_current_user
-from app.config import Settings, get_settings
+from app.config import Settings
 from app.db import DatabaseError
 from app.db.models import User
 from app.db.repository import (
@@ -16,6 +16,7 @@ from app.db.repository import (
     ResultsRepository, RoundsRepository,
 )
 from app.dependencies import (
+    get_runtime_settings,
     get_applications_repository, get_attempts_repository, get_domains_repository,
     get_results_repository, get_rounds_repository,
 )
@@ -40,7 +41,7 @@ def list_applications_endpoint(
 def create_application_endpoint(
     payload: CreateApplicationRequest,
     user: User = Depends(get_current_user),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     applications: ApplicationsRepository = Depends(get_applications_repository),
     domains: DomainsRepository = Depends(get_domains_repository),
 ) -> ApplicationOut:
@@ -71,7 +72,7 @@ def create_application_endpoint(
 def withdraw_application_endpoint(
     application_id: str,
     user: User = Depends(get_current_user),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     applications: ApplicationsRepository = Depends(get_applications_repository),
 ) -> Response:
     """Withdraw before starting any round while enrollment and selection are open.
@@ -96,7 +97,7 @@ def withdraw_application_endpoint(
 @router.get("/dashboard", response_model=DashboardResponse, summary="Get my application dashboard")
 def dashboard_endpoint(
     user: User = Depends(get_current_user),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     applications: ApplicationsRepository = Depends(get_applications_repository),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     attempts: AttemptsRepository = Depends(get_attempts_repository),

@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, status
 
 from app.auth.dependencies import get_current_user
-from app.config import Settings, get_settings
+from app.config import Settings
 from app.db.models import User
 from app.db.repository import (
     ApplicationsRepository,
@@ -17,6 +17,7 @@ from app.db.repository import (
     RoundQuestionConfigRepository,
 )
 from app.dependencies import (
+    get_runtime_settings,
     get_applications_repository,
     get_attempts_repository,
     get_questions_repository,
@@ -69,7 +70,7 @@ async def attempt_endpoint(
     application_id: str,
     round_id: Annotated[int, Path(ge=1)],
     user: User = Depends(get_current_user),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     applications: ApplicationsRepository = Depends(get_applications_repository),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     questions: QuestionsRepository = Depends(get_questions_repository),
@@ -144,7 +145,7 @@ async def submit_response_endpoint(
     round_id: Annotated[int, Path(ge=1)],
     payload: RespondRequest,
     user: User = Depends(get_current_user),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     applications: ApplicationsRepository = Depends(get_applications_repository),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     questions: QuestionsRepository = Depends(get_questions_repository),
@@ -220,7 +221,7 @@ async def update_response_endpoint(
     round_id: Annotated[int, Path(ge=1)],
     payload: RespondRequest,
     user: User = Depends(get_current_user),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     applications: ApplicationsRepository = Depends(get_applications_repository),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     questions: QuestionsRepository = Depends(get_questions_repository),
@@ -291,7 +292,7 @@ async def result_endpoint(
     application_id: str,
     round_id: Annotated[int, Path(ge=1)],
     user: User = Depends(get_current_user),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     applications: ApplicationsRepository = Depends(get_applications_repository),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     results: ResultsRepository = Depends(get_results_repository),
@@ -351,7 +352,7 @@ async def result_endpoint(
 )
 async def round_status_endpoint(
     round_id: Annotated[int, Path(ge=1)],
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
 ) -> RoundStatusResponse:
     """Get the lifecycle status of a round.

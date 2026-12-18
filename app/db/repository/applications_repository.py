@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from boto3.dynamodb.conditions import Attr
 
@@ -251,7 +252,9 @@ class ApplicationsRepository:
         )
         return self._from_item(updated)
 
-    def create_application(self, application: Application) -> Application:
+    def create_application(
+        self, application: Application, *, require_user: bool = False
+    ) -> Application:
         """Persist a new application while enforcing uniqueness per ``(user_id, cycle, subdomain)``.
 
         The caller is responsible for assigning ``application.id`` prior to
@@ -259,6 +262,8 @@ class ApplicationsRepository:
 
         Args:
             application: Validated ``Application`` model to insert.
+            require_user: Verify the applicant's profile and protect it from
+                concurrent deletion during authenticated submissions.
 
         Returns:
             Application: The persisted ``Application`` model.
@@ -266,7 +271,8 @@ class ApplicationsRepository:
         Raises:
             ValueError: If the user already has an application for the same
                 ``(cycle, subdomain_code)``.
-            ConditionFailedError: If an application with the same key already exists.
+            ConditionFailedError: If an application with the same key already
+                exists or a required user profile has been deleted.
             DatabaseError: If DynamoDB operations fail.
         """
         self._ensure_unique_subdomain(
@@ -274,7 +280,28 @@ class ApplicationsRepository:
             application.cycle,
             application.subdomain_code,
         )
-        self.db.put_item(self._to_item(application), overwrite=False)
+        item = self._to_item(application)
+        if require_user:
+            # A pending profile deletion checks the revision it read before
+            # looking for applications. Only one of the two writes can win.
+            self.db.transact_write([
+                {
+                    "Update": {
+                        "Key": {self.db.PK: self._pk(application.user_id), self.db.SK: "PROFILE"},
+                        "UpdateExpression": "SET application_revision = :revision",
+                        "ConditionExpression": "attribute_exists(PK)",
+                        "ExpressionAttributeValues": {":revision": uuid4().hex},
+                    }
+                },
+                {
+                    "Put": {
+                        "Item": item,
+                        "ConditionExpression": "attribute_not_exists(PK)",
+                    }
+                },
+            ])
+        else:
+            self.db.put_item(item, overwrite=False)
         return application
 
     def get_application(
@@ -303,6 +330,34 @@ class ApplicationsRepository:
             self._sk(cycle, application_id),
         )
         return self._from_item(item) if item is not None else None
+
+    def get_application_by_id(self, cycle: int, application_id: str) -> Application | None:
+        """Locate the owner via the cycle index, then read the current base record.
+
+        Legacy application identifiers may have been supplied by hand. Avoid
+        picking an arbitrary user if an identifier is ambiguous in this cycle.
+        """
+        sk = self._sk(cycle, application_id)
+        matches = self.db.query(
+            self._gsi1_pk(cycle),
+            index_name=self.GSI1_NAME,
+            filter_condition=Attr(self.db.SK).eq(sk),
+        )
+        if not matches:
+            return None
+        if len(matches) != 1:
+            raise ConditionFailedError("ambiguous_application_id")
+        records = self.db.query(matches[0][self.db.PK], sk_eq=sk, consistent_read=True)
+        return self._from_item(records[0]) if records else None
+
+    def has_applications_for_user(self, user_id: str) -> bool:
+        """Check for applications across all cycles before deleting a profile."""
+        return bool(self.db.query(
+            self._pk(user_id),
+            sk_begins_with=self._cycle_prefix(),
+            limit=1,
+            consistent_read=True,
+        ))
 
     def get_applications_from_user(
         self,
@@ -659,3 +714,58 @@ class ApplicationsRepository:
                 **self._gsi_attributes(updated_app),
             },
         )
+
+    def override_status(
+        self, current: Application, status: ApplicationStatus, admin_id: str
+    ) -> Application:
+        """Atomically update the decision, both indexes and an immutable audit entry.
+
+        Update only fields affected by the decision so an existing withdrawal
+        lock survives. Reject concurrent edits and withdrawal/recreation races.
+        """
+        if current.status == status:
+            return current
+        now = datetime.now(timezone.utc)
+        updated = current.model_copy(update={"status": status, "last_modified_at": now})
+        indexes = self._gsi_attributes(updated)
+        sk = self._sk(current.cycle, current.id)
+        self.db.transact_write([
+            {
+                "Update": {
+                    "Key": {self.db.PK: self._pk(current.user_id), self.db.SK: sk},
+                    "UpdateExpression": (
+                        "SET #status = :status, last_modified_at = :now, "
+                        "GSI1SK = :gsi1sk, GSI2PK = :gsi2pk"
+                    ),
+                    "ConditionExpression": (
+                        "#status = :previous AND created_at = :created "
+                        "AND last_modified_at = :modified"
+                    ),
+                    "ExpressionAttributeNames": {"#status": "status"},
+                    "ExpressionAttributeValues": {
+                        ":previous": current.status.value,
+                        ":created": current.created_at,
+                        ":modified": current.last_modified_at,
+                        ":status": status.value,
+                        ":now": now,
+                        ":gsi1sk": indexes[self.GSI1_SK],
+                        ":gsi2pk": indexes[self.GSI2_PK],
+                    },
+                },
+            },
+            {
+                "Put": {
+                    "Item": {
+                        self.db.PK: sk,
+                        self.db.SK: f"STATUS#{now.isoformat()}#{uuid4().hex}",
+                        "user_id": current.user_id,
+                        "admin_id": admin_id,
+                        "from_status": current.status.value,
+                        "to_status": status.value,
+                        "changed_at": now,
+                    },
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                },
+            },
+        ])
+        return updated

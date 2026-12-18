@@ -8,7 +8,7 @@ from app.admin import results as service
 from app.admin.errors import http_errors
 from app.admin.schemas import AdminResultOut, CutoffRequest, CutoffResponse, ResultWrite
 from app.auth.dependencies import get_current_admin
-from app.config import Settings, get_settings
+from app.config import Settings
 from app.db.repository import (
     ApplicationsRepository,
     DomainsRepository,
@@ -17,6 +17,7 @@ from app.db.repository import (
     UsersRepository,
 )
 from app.dependencies import (
+    get_runtime_settings,
     get_applications_repository,
     get_domains_repository,
     get_results_repository,
@@ -42,7 +43,7 @@ async def post_result_endpoint(
     round_id: RoundNumber,
     application_id: str,
     payload: ResultWrite,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     applications: ApplicationsRepository = Depends(get_applications_repository),
     results: ResultsRepository = Depends(get_results_repository),
@@ -78,7 +79,7 @@ async def post_result_endpoint(
 async def get_user_results_endpoint(
     round_id: RoundNumber,
     user_id: str,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     users: UsersRepository = Depends(get_users_repository),
     applications: ApplicationsRepository = Depends(get_applications_repository),
@@ -109,7 +110,7 @@ async def get_user_results_endpoint(
 )
 async def list_results_endpoint(
     round_id: RoundNumber,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     applications: ApplicationsRepository = Depends(get_applications_repository),
     results: ResultsRepository = Depends(get_results_repository),
@@ -129,7 +130,7 @@ async def list_results_endpoint(
 async def apply_cutoff_endpoint(
     round_id: RoundNumber,
     payload: CutoffRequest,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_runtime_settings),
     rounds: RoundsRepository = Depends(get_rounds_repository),
     domains: DomainsRepository = Depends(get_domains_repository),
     applications: ApplicationsRepository = Depends(get_applications_repository),

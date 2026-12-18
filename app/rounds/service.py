@@ -129,7 +129,7 @@ def _validate_submission_window_and_question(
     questions: QuestionsRepository,
     attempts: AttemptsRepository,
     results: ResultsRepository,
-) -> Question:
+) -> RoundAttempt | None:
     """Validate eligibility, attempt assignment, timer deadline, and answer format."""
     cycle = settings.current_cycle
     application, _ = _validate_application_and_round(
@@ -170,7 +170,7 @@ def _validate_submission_window_and_question(
     elif not payload.response.strip():
         raise InvalidSubmission("empty_response")
 
-    return question
+    return attempt
 
 
 def _select_questions(
@@ -309,7 +309,7 @@ def submit_response(
     results: ResultsRepository,
 ) -> ResponseOut:
     """Persist a single new response for a question within an active round."""
-    _validate_submission_window_and_question(
+    attempt = _validate_submission_window_and_question(
         user,
         application_id,
         round_id,
@@ -334,8 +334,12 @@ def submit_response(
     )
     _lock_withdrawal(user, application_id, settings.current_cycle, applications)
     try:
-        created = responses.create_response(record)
+        created = responses.create_response(
+            record, attempt_started_at=attempt.started_at if round_id == 1 and attempt else None
+        )
     except ConditionFailedError as exc:
+        if round_id == 1 and attempts.get_attempt(settings.current_cycle, round_id, application_id) != attempt:
+            raise RoundConflict("attempt_changed") from exc
         raise RoundConflict("already_answered") from exc
 
     return ResponseOut.model_validate(created)

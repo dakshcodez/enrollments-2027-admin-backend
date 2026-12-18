@@ -13,9 +13,9 @@ from app.auth.firebase import (
     verify_id_token,
 )
 from app.config import Settings, get_settings
-from app.db.models import Admin
-from app.db.repository import AdminsRepository
-from app.dependencies import get_admins_repository
+from app.db.models import Admin, User
+from app.db.repository import AdminsRepository, UsersRepository
+from app.dependencies import get_admins_repository, get_users_repository
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -107,6 +107,30 @@ def get_token_claims(
     )
 
 
+def get_current_user(
+    claims: Annotated[FirebaseClaims, Depends(get_token_claims)],
+    users: Annotated[UsersRepository, Depends(get_users_repository)],
+) -> User:
+    """Require a linked and fully registered student for applicant routes."""
+    profile = users.get_user_by_firebase_uid(claims.uid)
+    user = users.get_user(profile.id) if profile else None
+    if user is None or user.firebase_uid != claims.uid:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="not_listed")
+    if not user.username or not user.mobile_no:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="registration_required")
+    return user
+
+
+def resolve_admin(uid: str, admins: AdminsRepository) -> Admin | None:
+    """Support both UID-keyed profiles and profiles with a separate linked UID."""
+    admin = admins.get_admin(uid)
+    if admin is not None and admin.firebase_uid in (None, uid):
+        return admin
+    linked = admins.get_admin_by_firebase_uid(uid)
+    admin = admins.get_admin(linked.id) if linked else None
+    return admin if admin and admin.firebase_uid == uid else None
+
+
 def get_current_admin(
     claims: Annotated[FirebaseClaims, Depends(get_token_claims)],
     admins: Annotated[AdminsRepository, Depends(get_admins_repository)],
@@ -118,7 +142,7 @@ def get_current_admin(
         HTTPException: 403 with ``not_listed`` if the admin is not preloaded
             in the database.
     """
-    admin = admins.get_admin(claims.uid)
+    admin = resolve_admin(claims.uid, admins)
     if admin is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
