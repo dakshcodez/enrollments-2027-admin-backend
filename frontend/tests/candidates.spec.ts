@@ -104,8 +104,18 @@ test('manage preloaded students, pagination and counts', async ({page}) => {
   await expect(page.locator('.people-footer')).toContainText('1,248')
 })
 
+test('active round submissions can be scored while the round remains open', async ({page}) => {
+  await page.goto('/candidates/evaluation?round=2')
+  await page.getByLabel('Scoring').selectOption('false')
+  await page.getByText('Review', {exact: true}).first().click()
+  await expect(page.getByText(/Scores are provisional/)).toBeVisible()
+  await page.getByLabel('Score', {exact: true}).fill('7')
+  await page.getByRole('button', {name: /Save/}).click()
+  await expect(page.getByText('Score saved')).toBeVisible()
+})
+
 test('score drafts survive failed saves, zero moves the submission out of unscored', async ({page}) => {
-  await page.goto('/candidates/evaluation')
+  await page.goto('/candidates/evaluation?round=1')
   await page.getByLabel('Scoring').selectOption('false')
   await page.getByText('Review', {exact:true}).first().click()
   const score = page.getByLabel('Score', {exact:true})
@@ -136,7 +146,7 @@ test('score drafts survive failed saves, zero moves the submission out of unscor
 })
 
 test('grade a closed round, including zero, without replacing manual results', async ({page}) => {
-  await page.goto('/candidates')
+  await page.goto('/candidates/evaluation?round=1')
   await page.getByRole('button', {name: 'Grade MCQs'}).click()
   await page.getByRole('button', {name: 'Grade round'}).click()
   await expect(page.getByText('MCQ grading complete')).toBeVisible()
@@ -175,12 +185,12 @@ test('active Round 1 allows a confirmed reset only for an unscored attempt', asy
   await expect(row).toHaveCount(0)
 })
 
-test('active rounds block scoring and account supports mobile logout', async ({page}) => {
+test('active rounds allow scoring and account supports mobile logout', async ({page}) => {
   await page.setViewportSize({width:375,height:820})
   await page.goto('/candidates/evaluation?round=2')
   await page.getByText('Review', {exact:true}).first().click()
-  await expect(page.locator('.drawer')).toContainText('Scoring opens after')
-  await expect(page.getByLabel('Score', {exact:true})).toHaveCount(0)
+  await expect(page.locator('.drawer')).toContainText('Scores are provisional')
+  await expect(page.getByLabel('Score', {exact:true})).toBeVisible()
   await page.getByLabel('Close dialog').click()
   await page.getByLabel('Open navigation').click()
   await page.getByRole('link', {name:'Account',exact:true}).click()

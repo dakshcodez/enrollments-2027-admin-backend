@@ -344,7 +344,7 @@ function demoReview(state: State, app: Summary, number: number): Review {
   return { ...app, result, published, round_number: number, round_status: round.status,
     mcq_grade: submitted && question?.type === 'mcq'
       ? { earned: Number(response === question.correct), possible: 1, written_questions: 0 } : null,
-    can_score: round.status === 'closed' && !published,
+    can_score: round.status !== 'draft' && !published,
     attempt: submitted ? { started_at: '2027-01-12T09:00:00Z', expires_at: null, question_ids: [id] } : null,
     responses: submitted ? [{ id, question, response }] : [] }
 }
@@ -464,8 +464,9 @@ export const demoApi: Api = {
   async resetQuiz(id) {
     const state = read()
     const row = demoReview(state, required(demoApps(state).find(a => a.id === id), 'Application'), 1)
-    if (row.published || row.round_status !== 'active' || row.result || !row.attempt)
+    if (row.published || row.round_status !== 'active' || (row.result && (row.result.mcq_score == null || row.result.written_score != null)) || !row.attempt)
       throw new ApiError(409, 'This attempt cannot be reset.')
+    state.results = state.results.filter(r => !(r.application_id === id && r.round_number === 1))
     state.resets = [...(state.resets ?? []), id]
     write(state)
   },
@@ -688,7 +689,7 @@ export const demoApi: Api = {
   },
   async saveResult(round, applicationId, userId, score) {
     const state = read()
-    if (findRound(state, round).status !== 'closed') throw new ApiError(409, 'Close the round first.')
+    if (findRound(state, round).status === 'draft') throw new ApiError(409, 'Activate the round first.')
     requireUnpublished(state, round)
     if (!Number.isFinite(score) || score < 0 || score > 9999.9)
       throw new ApiError(422, 'Enter a score from 0 to 9999.9.')

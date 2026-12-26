@@ -131,7 +131,7 @@ def first_score(
     "/{application_id}/responses/round/{round_id}",
     dependencies=[Depends(require_god)],
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Clear an unscored, unpublished attempt during active Round 1",
+    summary="Clear an unpublished attempt without a manual score during active Round 1",
 )
 def reset_quiz(
     application_id: Identifier,
@@ -143,7 +143,7 @@ def reset_quiz(
     results: ResultsRepository = Depends(get_results_repository),
     responses: ResponsesRepository = Depends(get_responses_repository),
 ) -> None:
-    """Clear answers, timer and assignment. The student starts a fresh attempt on demand."""
+    """Clear answers, timer, assignment and any automatic score for a fresh attempt."""
     with http_errors():
         service.reset_quiz(
             application_id, round_id, settings, applications, rounds, attempts, results, responses

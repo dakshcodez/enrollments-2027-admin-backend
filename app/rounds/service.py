@@ -3,6 +3,7 @@ from __future__ import annotations
 import random
 from datetime import datetime, timedelta, timezone
 
+from app.admin.grading import calculate_grade
 from app.config import Settings
 from app.db import ConditionFailedError
 from app.db.models import (
@@ -320,6 +321,28 @@ def start_attempt(
     )
 
 
+def _answer_result_write(user, application_id, round_id, record, settings, applications,
+                         attempts, questions, responses, results):
+    """Regrade objective answers and clear any earlier human review."""
+    cycle = settings.current_cycle
+    application = applications.get_application(user.id, cycle, application_id)
+    attempt = attempts.get_attempt(cycle, round_id, application_id)
+    previous = results.get_result(cycle, round_id, application_id)
+    answers = responses.get_responses_from_application(cycle, round_id, application_id, consistent_read=True)
+    answers = [answer for answer in answers if answer.id != record.id] + [record]
+    pool = {q.id: q for q in questions.get_questions_for_subdomain(cycle, round_id, application.subdomain_code)}
+    grade = calculate_grade(attempt.question_ids, pool, answers) if attempt else None
+    if grade and not grade.written_questions:
+        now = datetime.now(timezone.utc)
+        result = RoundResult(cycle=cycle, round_number=round_id, application_id=application_id,
+                             score=grade.earned, mcq_score=grade.earned, status=ResultStatus.PENDING,
+                             created_at=previous.created_at if previous else now, last_modified_at=now)
+        return {"Put": {"Item": results._to_item(result, user.id)}}
+    if previous:
+        return {"Delete": {"Key": {"PK": results._pk(cycle, round_id), "SK": results._sk(application_id)}}}
+    return None
+
+
 def submit_response(
     user: User,
     application_id: str,
@@ -358,10 +381,12 @@ def submit_response(
         last_modified_at=now,
     )
     _lock_withdrawal(user, application_id, settings.current_cycle, applications)
+    result_write = _answer_result_write(user, application_id, round_id, record, settings, applications,
+                                        attempts, questions, responses, results)
     try:
         created = responses.create_response(
             record, attempt_started_at=attempt.started_at if round_id == 1 and attempt else None,
-            active_round=active_round,
+            active_round=active_round, result_write=result_write,
         )
     except ConditionFailedError as exc:
         if rounds.get_round(settings.current_cycle, round_id) != active_round:
@@ -403,6 +428,13 @@ def update_response(
         results,
     )
 
+    now = datetime.now(timezone.utc)
+    record = Response(id=payload.question_id, cycle=settings.current_cycle, round_number=round_id,
+                      application_id=application_id, response=payload.response, created_at=now, last_modified_at=now)
+    previous_answer = responses.get_response(settings.current_cycle, round_id, application_id, payload.question_id)
+    result_write = None if previous_answer and previous_answer.response == payload.response else _answer_result_write(
+        user, application_id, round_id, record, settings, applications, attempts, questions, responses, results
+    )
     try:
         updated = responses.update_response(
             settings.current_cycle,
@@ -410,7 +442,7 @@ def update_response(
             application_id,
             payload.question_id,
             payload.response,
-            active_round=active_round,
+            active_round=active_round, result_write=result_write,
         )
     except ConditionFailedError as exc:
         if rounds.get_round(settings.current_cycle, round_id) != active_round:

@@ -212,9 +212,11 @@ class AdminRoleTests(QuizFixture, unittest.TestCase):
 
     def test_first_score_is_fixed_for_mcqs_and_zero_is_final_for_regular_admins(self):
         self.start_and_answer()
+        # Emulate a legacy submission that predates automatic scoring.
+        self.db.items.pop((self.results._pk(2027, 1), self.results._sk("app-1")))
         self.active_claims = self.reviewer
         payload = {"user_id": "u1", "score": 0}
-        self.assertEqual(self.client.post(FIRST, json=payload).status_code, 409)
+        self.assertTrue(self.client.get(REVIEW).json()["can_score"])
         self.close_fixture_round()
         self.assertTrue(self.client.get(REVIEW).json()["can_score"])
         wrong = self.client.post(FIRST, json={**payload, "score": 1})

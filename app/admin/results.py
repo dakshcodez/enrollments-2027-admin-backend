@@ -1,6 +1,6 @@
 """Result management rules for admins.
 
-Expected order: close the round, post scores, apply a cutoff for each
+Expected order: score submissions, close the round, apply a cutoff for each
 subdomain, then publish the round through the app flags.
 """
 
@@ -44,7 +44,7 @@ def _to_out(
 
 def review_blocker(settings: Settings, record: Round, cutoff: str | None = None) -> str | None:
     """Use the same eligibility rules for evaluation details and actual writes."""
-    if record.status is not RoundStatus.CLOSED:
+    if record.status is RoundStatus.DRAFT:
         return "round_not_closed"
     if record.number in settings.published_round_list:
         return "round_published"
@@ -209,6 +209,8 @@ def apply_cutoff(
     """
     cycle = settings.current_cycle
     record = _reviewable_round(settings, round_number, rounds, payload.subdomain)
+    if record.status is not RoundStatus.CLOSED:
+        raise AdminConflict("round_not_closed")
     require_subdomain(payload.subdomain, domains)
     records = applications.get_applications_by_cycle(cycle)
     matching_ids = {app.id for app in records if app.subdomain_code == payload.subdomain}

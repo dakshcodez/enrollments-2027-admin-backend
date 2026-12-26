@@ -99,7 +99,7 @@ class ResponsesRepository:
         return grouped
 
     def reset_quiz(
-        self, attempt: RoundAttempt, question_ids: set[str], published_rounds: str
+        self, attempt: RoundAttempt, question_ids: set[str], published_rounds: str, result=None
     ) -> None:
         """Remove only the observed attempt and its answers, rechecking eligibility."""
         cycle, app_id = attempt.cycle, attempt.application_id
@@ -111,9 +111,10 @@ class ResponsesRepository:
                 "ExpressionAttributeNames": {"#status": "status"},
                 "ExpressionAttributeValues": {":active": RoundStatus.ACTIVE.value},
             }},
-            {"ConditionCheck": {
+            {"Delete" if result else "ConditionCheck": {
                 "Key": {"PK": f"CYCLE#{cycle}#ROUND#01", "SK": f"RESULT#{app_id}"},
-                "ConditionExpression": "attribute_not_exists(PK)",
+                "ConditionExpression": "last_modified_at = :version" if result else "attribute_not_exists(PK)",
+                **({"ExpressionAttributeValues": {":version": result.last_modified_at}} if result else {}),
             }},
             ConfigRepository.check_publication(cycle, published_rounds),
             {"Delete": {
@@ -182,7 +183,7 @@ class ResponsesRepository:
 
     def create_response(
         self, response: Response, *, attempt_started_at: datetime | None = None,
-        active_round: Round | None = None,
+        active_round: Round | None = None, result_write: dict | None = None,
     ) -> Response:
         """Persist a new response without overwriting an existing answer."""
         now = datetime.now(timezone.utc)
@@ -196,8 +197,8 @@ class ResponsesRepository:
                 "ConditionExpression": "started_at = :started",
                 "ExpressionAttributeValues": {":started": attempt_started_at},
             }})
-        if checks:
-            self.db.transact_write([*checks, {"Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}}])
+        if checks or result_write:
+            self.db.transact_write([*checks, {"Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}}, *([result_write] if result_write else [])])
         else:
             self.db.put_item(item, overwrite=False)
         return stored
@@ -211,6 +212,7 @@ class ResponsesRepository:
         response: str,
         *,
         active_round: Round | None = None,
+        result_write: dict | None = None,
     ) -> Response:
         """Update an existing response while preserving its original creation timestamp."""
         if active_round:
@@ -224,6 +226,7 @@ class ResponsesRepository:
                     "ExpressionAttributeNames": {"#answer": "response"},
                     "ExpressionAttributeValues": {":answer": response, ":now": datetime.now(timezone.utc)},
                 }},
+                *([result_write] if result_write else []),
             ])
             updated = self.db.query(pk, sk_eq=sk, consistent_read=True)[0]
             return self._from_item(updated, cycle, round_number, application_id)

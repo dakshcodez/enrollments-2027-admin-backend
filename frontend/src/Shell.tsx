@@ -253,7 +253,7 @@ export default function Shell() {
           >
             {admin.role === 'admin' ? <>
               <p><Link to="/questions">Question bank</Link> Add and edit questions. You can delete a question while its round is in draft.</p>
-              <p><Link to="/candidates/evaluation">Evaluation</Link> Review submissions after a round closes. Enter the first score for unscored answers. Only a super admin can change saved scores.</p>
+              <p><Link to="/candidates/evaluation">Evaluation</Link> Review submissions while a round is active. Enter the first score for unscored answers. Only a super admin can change saved scores.</p>
               <p><Link to="/results">Results</Link> Check rankings and qualification. You can also view student profiles, applications, recruitment setup and settings.</p>
             </> : <>
             <p>
@@ -273,7 +273,7 @@ export default function Shell() {
               questions before activation. Only draft questions can be deleted.
             </p>
             <p>
-              <Link to="/candidates/evaluation">5. Evaluate submissions</Link> Close the round to grade MCQs automatically.
+              <Link to="/candidates/evaluation">5. Evaluate submissions</Link> MCQs are graded automatically as answers arrive.
               Filter by unscored submissions to mark written answers.
             </p>
             <p>

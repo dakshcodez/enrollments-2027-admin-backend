@@ -165,6 +165,7 @@ export function ReviewPanel({id, number, close, next, evaluation}: Panel & {numb
   return <Drawer title={'Review · ' + roundName(number)} onClose={dismiss}>
     {!row ? <Load query={query}/> : <div className="form-stack candidate-detail">
       <div><h2>{row.user?.name || row.user_id}</h2><small>{row.id} · {row.subdomain_code} · {row.round_status}</small></div>
+      {row.round_status === 'active' && <p className="settings-notice">Scores are provisional while the round is active. New or changed answers return written evaluations to the unscored queue.</p>}
       {grade && <div className="mcq-summary">
         <strong>MCQ marks</strong><strong>{grade.earned} / {grade.possible}</strong>
         <small>1 mark per correct answer. Wrong and skipped answers earn 0.</small>
@@ -187,7 +188,7 @@ export function ReviewPanel({id, number, close, next, evaluation}: Panel & {numb
         {row.result.cutoff != null && ' · Cutoff ' + row.result.cutoff}</p>}
       {canScore ? <form className="form-stack" onSubmit={e => {e.preventDefault(); void save(row)}}>
         {!isGod && <p>Only a super admin can change the score once you save it.</p>}
-        {isGod && grade && !mixed && !row.result && <p>Use Grade MCQs in Evaluation to score this round. Editing the score here saves a manual override.</p>}
+        {isGod && grade && !mixed && !row.result && <p>MCQ marks are calculated automatically. Editing the score here saves a manual override.</p>}
         <label className="field">{mixed ? 'Written marks' : 'Score'}<input type="number" min="0"
           max={9999.9 - (grade && mixed ? grade.possible : 0)} step="any" required
           readOnly={fixed} value={value} onChange={e => setDraft(e.target.value)}/></label>
@@ -201,8 +202,8 @@ export function ReviewPanel({id, number, close, next, evaluation}: Panel & {numb
         !isGod && !row.responses.length ? 'Only submitted answers can be scored.' :
         !isGod && !evaluation && row.can_score ?
           <Link to={'/candidates/evaluation?round=' + number + '&review=' + encodeURIComponent(id)}>Open Evaluation to enter the first score</Link> :
-        row.round_status === 'closed' ? 'Scoring is paused during grading or cutoff processing.' : 'Scoring opens after the round closes.'}</p>}
-      {isGod && number === 1 && row.round_status === 'active' && !row.published && row.attempt && !row.result &&
+        row.round_status === 'draft' ? 'Scoring opens when the round is active.' : 'Scoring is paused during grading or cutoff processing.'}</p>}
+      {isGod && number === 1 && row.round_status === 'active' && !row.published && row.attempt && (!row.result || (row.result.mcq_score != null && row.result.written_score == null)) &&
         <button className="btn" onClick={() => setConfirm('reset')}>Reset quiz</button>}
       {confirm === 'discard' && <Confirm title="Discard unsaved score?" description="Your changes will be lost."
         confirmLabel="Discard" pending={false} onClose={() => setConfirm(undefined)} onConfirm={close}/>}

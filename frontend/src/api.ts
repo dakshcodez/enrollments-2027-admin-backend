@@ -40,7 +40,7 @@ const messages: Record<string, string> = {
   round_has_questions: 'Remove the questions from this round first.',
   round_not_draft: 'Only draft rounds allow this action.',
   flags_changed: 'Another admin updated the settings. Review the latest values before saving again.',
-  round_not_closed: 'Close the round before scoring, applying cutoffs or publishing results.',
+  round_not_closed: 'The round must be active for scoring and closed for cutoffs or publication.',
   grading_in_progress: 'Finish MCQ grading in Candidates → Evaluation before continuing.',
   cutoff_in_progress: 'Finish the current cutoff before grading MCQs.',
   mixed_attempt_required: 'The assigned questions changed. Refresh the review before scoring.',

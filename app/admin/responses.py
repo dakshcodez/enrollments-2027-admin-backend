@@ -180,7 +180,8 @@ def reset_quiz(
         raise AdminConflict("round_not_active")
     if round_id in settings.published_round_list:
         raise AdminConflict("round_published")
-    if results.get_result(cycle, round_id, application_id) is not None:
+    result = results.get_result(cycle, round_id, application_id)
+    if result is not None and (result.mcq_score is None or result.written_score is not None):
         raise AdminConflict("result_exists")
     attempt = attempts.get_attempt(cycle, round_id, application_id)
     if attempt is None:
@@ -197,6 +198,6 @@ def reset_quiz(
     if len(question_ids) > 96:
         raise AdminConflict("too_many_questions_for_atomic_reset")
     try:
-        responses.reset_quiz(attempt, question_ids, settings.published_rounds)
+        responses.reset_quiz(attempt, question_ids, settings.published_rounds, result)
     except ConditionFailedError as exc:
         raise AdminConflict("quiz_changed") from exc

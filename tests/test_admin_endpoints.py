@@ -514,12 +514,12 @@ class AdminResultTests(AdminEndpointsTestCase):
         items = self.check(self.client.get("/admin/results/round/1"), 200)
         return {item["application_id"]: item["status"] for item in items}
 
-    def test_scores_and_cutoff_require_closed_round(self):
+    def test_scores_require_active_round_and_cutoff_requires_closed_round(self):
         self.check(self.post_score("u1-CC", 5), 404, "round_not_found")
         self.client.post("/admin/round/1")
         self.check(self.post_score("u1-CC", 5), 409, "round_not_closed")
         self.set_status(1, "active")
-        self.check(self.post_score("u1-CC", 5), 409, "round_not_closed")
+        self.check(self.post_score("u1-CC", 5), 200)
         self.check(self.cutoff(5), 409, "round_not_closed")
 
     def test_post_result_validation(self):

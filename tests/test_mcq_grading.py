@@ -45,7 +45,7 @@ class McqScenarios(QuizFixture):
         self.assertEqual(self.client.post("/applications/app-small/rounds/1/attempt").status_code, 200)
         self.active_claims = self.admin
         current = self.client.get(REVIEW).json()
-        self.assertIsNone(current["result"])
+        self.assertEqual(current["result"]["mcq_score"], 2)
         self.assertEqual(current["mcq_grade"], {"earned": 2, "possible": 10, "written_questions": 0})
         self.assertEqual(self.client.put(ROUND, json=REGRADE).status_code, 409)
         self.close_round()

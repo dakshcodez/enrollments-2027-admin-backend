@@ -36,7 +36,7 @@ export default function Candidates() {
   const status = params.get('status') || ''
   const scored = params.get('scored') || ''
   const round = rounds.find(r => r.number === Number(params.get('round'))) ??
-    rounds.find(r => r.status === 'closed') ?? rounds[0]
+    rounds.find(r => r.status === 'active') ?? rounds.find(r => r.status === 'closed') ?? rounds[0]
   const number = round?.number
   const subs = domains.flatMap(d => d.subdomains)
   const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1)

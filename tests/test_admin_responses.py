@@ -71,12 +71,12 @@ class QuizFixture(RoundFixture):
         self.assertEqual(detail["attempt"]["question_ids"], list(attempt["questions"]))
         self.assertEqual({a["id"] for a in detail["responses"]}, set(list(attempt["questions"])[:2]))
         self.assertTrue(all(a["question"]["correct"] == "a" for a in detail["responses"]))
-        self.assertIsNone(detail["result"])
-        self.assertFalse(detail["can_score"])
+        self.assertEqual(detail["result"]["mcq_score"], 0)
+        self.assertTrue(detail["can_score"])
         self.assertFalse(detail["published"])
         self.assertEqual(detail["round_status"], "active")
-        self.assertEqual(self.client.get(LIST + "?scored=false").json()["total"], 3)
-        self.assertEqual(self.client.get(LIST + "?scored=true").json()["total"], 0)
+        self.assertEqual(self.client.get(LIST + "?scored=false").json()["total"], 2)
+        self.assertEqual(self.client.get(LIST + "?scored=true").json()["total"], 1)
 
         closed = self.client.put("/admin/round/1", json={"status": "closed"})
         self.assertEqual(closed.status_code, 200, closed.text)
@@ -230,7 +230,7 @@ class ResponseReviewTests(QuizFixture, unittest.TestCase):
         self.client.put("/admin/flags", json={"quiz_grace_seconds": 120})
         self.active_claims = self.student
         self.assertEqual(self.client.post(RESPOND, json=payload).status_code, 200)
-        self.results.create_result(RoundResult(
+        self.results.update_result(RoundResult(
             cycle=2027, round_number=1, application_id="app-1", score=7,
             status=ResultStatus.QUALIFIED, created_at=NOW, last_modified_at=NOW,
         ), user_id="u1")
@@ -313,7 +313,7 @@ class ResponseReviewTests(QuizFixture, unittest.TestCase):
         self.settings.published_rounds = "1,2"
         self.assertEqual(self.client.delete(RESET).json()["detail"], "round_published")
         self.settings.published_rounds = ""
-        self.results.create_result(RoundResult(
+        self.results.update_result(RoundResult(
             cycle=2027, round_number=1, application_id="app-1", score=0,
             status=ResultStatus.QUALIFIED, created_at=NOW, last_modified_at=NOW,
         ), user_id="u1")
